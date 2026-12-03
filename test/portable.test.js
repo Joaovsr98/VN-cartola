@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import worker from '../worker.js';
-import {migrationSql,createPortableDb,validatePortableDb,sqliteBinding} from '../portable-db.js';
+import {migrationSql,createPortableDb,validatePortableDb,sqliteBinding,reconcilePortableDbs} from '../portable-db.js';
 import {portableEnv,createPortableServer} from '../portable-server.js';
 import {backupDatabase} from '../scripts/backup.js';
 const token='synthetic-only-admin-token-1234567890';
@@ -55,4 +55,31 @@ test('portable HTTP: host enforcement, origin enforcement, secure response and a
  assert.equal(denied,403);
  await promisify(execFile)(process.execPath,['scripts/portable-health.js'],{env:{...process.env,PORT:String(port),PORTABLE_ORIGIN:origin}});
  await assert.rejects(promisify(execFile)(process.execPath,['scripts/portable-health.js'],{env:{...process.env,PORT:String(port),PORTABLE_ORIGIN:'http://wrong.test'}}));
+});
+
+test('portable: reconciliation detects same-count tampering, rejects weakened constraints and extra triggers',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'arena-reconcile-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const source=join(dir,'source.sqlite'),dest=join(dir,'dest.sqlite'),bad=join(dir,'bad.sqlite');
+ createPortableDb(source);await backupDatabase(source,dest);
+ const result=reconcilePortableDbs(source,dest);assert.equal(result.ok,true);assert.equal(result.tables.length,10);assert.ok(result.tables.every(x=>x.equal));
+ const d=new DatabaseSync(dest);try{d.exec("UPDATE scores SET points=points+1 WHERE league_id=1 AND team_id=1 AND round=20");}finally{d.close();}
+ const changed=reconcilePortableDbs(source,dest);assert.equal(changed.ok,false);assert.deepEqual(changed.tables.filter(x=>!x.equal).map(x=>x.table),['scores']);assert.equal(changed.tables.find(x=>x.table==='scores').sourceCount,changed.tables.find(x=>x.table==='scores').destinationCount);
+ const sql=migrationSql();
+ assert.throws(()=>createPortableDb(bad,sql.replace('CHECK(points BETWEEN -100000 AND 100000)','')));assert.equal(existsSync(bad),false);
+ assert.throws(()=>createPortableDb(bad,sql.replace('CREATE INDEX beta_sessions_expiry ON beta_sessions(expires_at);','')));assert.equal(existsSync(bad),false);
+ assert.throws(()=>createPortableDb(bad,sql+"\nCREATE TRIGGER extra AFTER INSERT ON beta_scores BEGIN SELECT 1; END;"));assert.equal(existsSync(bad),false);
+});
+test('portable CLI: private synthetic SQL restore and fail-closed reconciliation',async t=>{
+ const {writeFileSync}=await import('node:fs');const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');const exec=promisify(execFile);
+ const dir=mkdtempSync(join(tmpdir(),'arena-cli-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const sql=join(dir,'fixture.private.sql'),source=join(dir,'source.sqlite'),dest=join(dir,'dest.sqlite');
+ writeFileSync(sql,migrationSql(),{mode:0o600});
+ await assert.rejects(exec(process.execPath,['scripts/restore-d1.js',sql,source]));assert.equal(existsSync(source),false);
+ const restored=await exec(process.execPath,['scripts/restore-d1.js',sql,source,'--confirm-private-export']);assert.equal(JSON.parse(restored.stdout).ok,true);
+ await backupDatabase(source,dest);
+ const args=['scripts/reconcile-portable.js',source,dest,'--confirm-private-snapshots'];
+ assert.equal(JSON.parse((await exec(process.execPath,args)).stdout).ok,true);
+ await assert.rejects(exec(process.execPath,['scripts/reconcile-portable.js',source,source,'--confirm-private-snapshots']));
+ const db=new DatabaseSync(dest);try{db.exec("UPDATE arena_meta SET value='modified' WHERE key='unrelated'; INSERT INTO arena_meta VALUES ('synthetic','changed')");}finally{db.close();}
+ await assert.rejects(exec(process.execPath,args),e=>JSON.parse(e.stdout).ok===false);
 });
