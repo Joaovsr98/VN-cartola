@@ -27,7 +27,9 @@ test('portable: restore 29 synthetic members, scores, session, audit and Worker 
  const login=await call('/api/beta/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({accessKey:secret})});
  assert.equal(login.status,200);const cookie=login.headers.get('Set-Cookie');assert.match(cookie,/Secure; HttpOnly; SameSite=Strict/);
  const session={Cookie:cookie.split(';')[0]};const rank=await(await call('/api/beta/ranking?round=37',{headers:session})).json();assert.equal(rank.ranking.length,29);assert.equal(rank.ranking[0].total,9029);
- assert.equal((await call('/api/beta/admin/share',{headers:admin})).status,200);
+ assert.equal((await call('/api/beta/admin/share?round=37',{headers:admin})).status,409);
+ assert.equal((await call('/api/beta/admin/turn',{method:'POST',headers:{...admin,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({start:20})})).status,200);
+ assert.equal((await call('/api/beta/admin/share?round=37',{headers:admin})).status,200);
  const copy=join(dir,'restored.sqlite');await backupDatabase(path,copy);
  const restored=new DatabaseSync(copy);try{assert.equal(validatePortableDb(restored).beta_sessions,1);assert.equal(restored.prepare('SELECT SUM(points) n FROM beta_scores').get().n,261435);const r=await worker.fetch(new Request(origin+'/api/beta/me',{headers:session}),portableEnv(restored,token));assert.equal(r.status,200);}finally{restored.close();db.close();}
  assert.throws(()=>createPortableDb(path,sql));assert.equal(existsSync(path),true);
