@@ -6,13 +6,18 @@ const ID=/^[1-9]\d{0,15}$/;
 export const cartolaEnabled=env=>env.CARTOLA_READ_AUTHORIZED==='true';
 async function getJson(path,fetcher=upstreamFetch){
  const url='https://api.cartola.globo.com'+path;
- let response;
+ let response;const started=Date.now();
  try{response=await fetcher(url,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(5000)});}catch(e){const timeout=e?.name==='TimeoutError'||e?.name==='AbortError';fail(502,timeout?'Tempo limite da consulta externa.':'Falha de conexão com a fonte externa (ou redirecionamento recusado).',timeout?'timeout':'network-or-redirect');}
  // Workers supports manual redirects; reject them without following Location.
  if(response.status>=300&&response.status<400)fail(502,'Redirecionamento externo recusado.','redirect-refused',response.status);
  if(response.status===404)fail(404,'Time ou rodada não encontrados na fonte externa.','http',404);
  if([401,403,429].includes(response.status))fail(503,'A fonte não autorizou ou limitou a consulta.','access-limited',response.status);
- if(!response.ok)fail(502,'Resposta HTTP externa sem sucesso.','http',response.status);
+ if(!response.ok){
+  // Diagnostics contain no URL query, team ID, response body, cookies or credentials.
+  const ray=response.headers.get('cf-ray');
+  console.warn(JSON.stringify({event:'cartola-upstream-http',operation:path==='/mercado/status'?'market':path.startsWith('/time/id/')?'team':path.startsWith('/times?')?'search':'athletes',status:response.status,elapsedMs:Math.max(0,Date.now()-started),rayId:ray&&/^[a-f0-9]{8,32}(?:-[A-Z0-9]{3,8})?$/i.test(ray)?ray:null}));
+  fail(502,'Resposta HTTP externa sem sucesso.','http',response.status);
+ }
  if(!response.headers.get('Content-Type')?.toLowerCase().includes('application/json'))fail(502,'A fonte não retornou JSON.','content-type',response.status);
  const reader=response.body?.getReader();if(!reader)fail(502,'Resposta externa vazia.','empty-body');
  const chunks=[];let size=0;try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>262144){await reader.cancel();fail(502,'Resposta externa excede o limite.','body-limit');}chunks.push(value);}}catch(e){if(e.status)throw e;fail(502,'Falha na leitura da resposta externa.','body-read');}

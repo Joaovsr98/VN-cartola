@@ -7,6 +7,12 @@ function decode(value){try{return JSON.parse(value);}catch{return null;}}
 export const syncEnabled=env=>cartolaEnabled(env)&&env.CARTOLA_AUTOSYNC_ENABLED==='true';
 const knownCodes=new Set(['timeout','network-or-redirect','redirect-refused','http','access-limited','content-type','empty-body','body-limit','body-read','invalid-json','invalid-market']);
 function recordFailure(state,e,stage,time){state.issue={stage,code:knownCodes.has(e?.code)?e.code:'unconfirmed-response',httpStatus:Number.isInteger(e?.upstreamStatus)?e.upstreamStatus:null};if(e?.status===503||stage==='market')state.retryAfter=time+900;}
+// HTTP 520 is an unexpected origin response, not an explicit rate-limit signal.
+// Only shorten the operator's market retry; all explicit denials and other errors keep their backoff.
+function effectiveRetry(saved,manual){
+ if(saved?.issue?.stage==='market'&&saved.issue.code==='http'&&saved.issue.httpStatus===520&&Number.isSafeInteger(saved.at)&&saved.retryAfter)return saved.at+(manual?60:900);
+ return saved?.retryAfter??0;
+}
 const defaultSource={market:readCartolaMarket,team:readCartolaTeam};
 export async function syncStatus(env){
  const saved=env.DB?decode(await meta(env.DB,stateKey)):null;
@@ -17,7 +23,7 @@ export async function syncRound(env,source=defaultSource,time=clock(),{manual=fa
  if(!(manual?cartolaEnabled(env):syncEnabled(env))||!env.DB||env.BETA_ENABLED!=='true')return {state:'disabled'};
  const db=env.DB;
  if(await meta(db,'beta')!=='1')return {state:'disabled'};
- const key=manual?manualKey:stateKey,previous=decode(await meta(db,key)),other=decode(await meta(db,manual?stateKey:manualKey));const retryAfter=Math.max(previous?.retryAfter??0,other?.retryAfter??0);if(retryAfter>time)return {state:'backoff',retryAfter};
+ const key=manual?manualKey:stateKey,previous=decode(await meta(db,key)),other=decode(await meta(db,manual?stateKey:manualKey));const retryAfter=Math.max(effectiveRetry(previous,manual),effectiveRetry(other,manual));if(retryAfter>time)return {state:'backoff',retryAfter};
  const lock=await db.prepare("INSERT INTO arena_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(arena_meta.value AS INTEGER)<=?").bind(leaseKey,String(time+120),time).run();
  if(lock.meta.changes!==1)return {state:'busy'};
  let state={state:'waiting',at:time,season,round:null,mode:null,updated:0,renamed:0,failed:0,remaining:null},stage='market';
@@ -67,7 +73,7 @@ export async function syncRound(env,source=defaultSource,time=clock(),{manual=fa
   state.remaining=await count();
   if(state.state!=='source-limited')state.state=state.failed?'incomplete':!verified?'season-unverified':state.remaining?'pending':'updated';
   return state;
- }catch(e){recordFailure(state,e,stage,time);state.state=e.status===503?'source-limited':'source-unavailable';return state;}
+ }catch(e){recordFailure(state,e,stage,time);if(manual&&stage==='market'&&state.issue.code==='http'&&state.issue.httpStatus===520)state.retryAfter=time+60;state.state=e.status===503?'source-limited':'source-unavailable';return state;}
  finally{await put(db,key,JSON.stringify(state)).run();if(manual)await db.prepare('UPDATE arena_meta SET value=? WHERE key=? AND value=?').bind(String(time+15),leaseKey,String(time+120)).run();}
 }
 // Keep the authenticated endpoint compatible, but never expose stale partial estimates.

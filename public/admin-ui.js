@@ -1,5 +1,5 @@
-import {makeReportPages,downloadReportPage} from './report-card.js?v=0.8.16';
-import {compatibleShareText,whatsappLink} from './share-text.js?v=0.8.16';
+import {makeReportPages,downloadReportPage} from './report-card.js?v=0.8.17';
+import {compatibleShareText,whatsappLink} from './share-text.js?v=0.8.17';
 const $=s=>document.querySelector(s),el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;},status=$('#betaStatus');
 let cartolaAvailable=false;
 let adminActive=false,adminOffset=0,adminNext=null,adminQuery='',adminFilter='all',adminView='members';
@@ -106,7 +106,7 @@ $('#betaSyncRegistered').onclick=run(async()=>{
  if(!cartolaAvailable||!confirm('Buscar nomes oficiais e pontuações consolidadas dos times aprovados, preservando os dados existentes?'))return;
  await externalRun(async()=>{
   const d=await api('admin/sync/registered',{confirm:true},true);
-  const messages={'busy':'Outra sincronização está em andamento ou em intervalo de segurança.','backoff':'Fonte temporariamente limitada. Respeite o intervalo de nova tentativa.','waiting-market':'Ainda não há rodada anterior confirmada.','season-unverified':'Temporada não confirmada: pontos não importados.','source-limited':'Fonte limitou a consulta.','source-unavailable':'Fonte indisponível.','up-to-date':'Nenhum dado pendente.','incomplete':'Há respostas não confirmadas; tente novamente depois.','pending':'Lote concluído; continue com os próximos times.','updated':'Lote concluído.'};
+  const messages={'busy':'Outra sincronização está em andamento ou em intervalo de segurança.','backoff':'Aguarde o intervalo de segurança antes de tentar novamente.','waiting-market':'Ainda não há rodada anterior confirmada.','season-unverified':'Temporada não confirmada: pontos não importados.','source-limited':'Fonte limitou a consulta.','source-unavailable':'Fonte indisponível.','up-to-date':'Nenhum dado pendente.','incomplete':'Há respostas não confirmadas; tente novamente depois.','pending':'Lote concluído; continue com os próximos times.','updated':'Lote concluído.'};
   notice.textContent=(messages[d.state]||d.state)+(d.round?' · Rodada '+d.round:'')+(d.renamed!==undefined?' · '+d.renamed+' nomes atualizados, '+d.updated+' pontuações importadas, '+d.failed+' falhas':'')+(d.remaining!=null?' · '+d.remaining+' times pendentes neste modo.':'');
   if(d.retryAfter)notice.textContent+=' Nova tentativa após '+new Date(d.retryAfter*1000).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
   await members();
