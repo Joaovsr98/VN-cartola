@@ -280,3 +280,28 @@ test('beta: resultado histórico sem temporada usa somente contexto do mercado c
  assert.equal(db.prepare('SELECT points FROM beta_scores WHERE round=36').get().points,9541);
  assert.equal(JSON.parse(db.prepare("SELECT detail FROM beta_audit WHERE action='score'").get().detail).seasonEvidence,'current-market-context');
 });
+
+test('beta: sincronização manual preserva nomes personalizados e pontos existentes, sem exigir autosync',async t=>{
+ const {db,env,call}=setup(t);db.exec(readFileSync(new URL('../migrations/0002_beta.sql',import.meta.url),'utf8'));env.BETA_ENABLED='true';
+ const headers={Authorization:'Bearer '+env.ADMIN_API_TOKEN,Origin:'https://arena.test','Content-Type':'application/json'};
+ const post=data=>({method:'POST',headers,body:JSON.stringify(data)});
+ assert.equal((await call('/api/beta/admin/manual',post({authorized:true,teams:[{externalId:'80'},{externalId:'81',teamName:'Personalizado'},{externalId:'82'}]}))).status,201);
+ const ids=db.prepare('SELECT id,external_id FROM beta_members').all();
+ db.prepare('INSERT INTO beta_scores VALUES (?,?,?)').run(ids.find(m=>m.external_id==='80').id,37,9000);
+ const source={market:async()=>({season:2026,round:38,status:2,gameOver:false}),team:async({externalId,round})=>({externalId,round,points:94.66,season:null,roundEvidence:externalId!=='82',teamName:'Oficial '+externalId})};
+ assert.equal((await call('/api/beta/admin/sync/registered',post({confirm:true}))).status,403);
+ assert.equal((await syncRound(env,source,100,{manual:true})).state,'disabled');
+ env.CARTOLA_READ_AUTHORIZED='true';
+ assert.equal((await call('/api/beta/admin/sync/registered',post({confirm:false}))).status,400);
+ assert.equal((await call('/api/beta/admin/sync/registered',{method:'POST',headers:{Origin:'https://arena.test','Content-Type':'application/json'},body:'{"confirm":true}'})).status,401);
+ const result=await syncRound(env,source,100,{manual:true});assert.equal(result.round,37);assert.equal(result.renamed,1);assert.equal(result.updated,1);assert.equal(result.failed,1);assert.equal(result.remaining,1);
+ assert.equal(db.prepare("SELECT team_name FROM beta_members WHERE external_id='80'").get().team_name,'Oficial 80');
+ assert.equal(db.prepare("SELECT team_name FROM beta_members WHERE external_id='81'").get().team_name,'Personalizado');
+ assert.equal(db.prepare("SELECT team_name FROM beta_members WHERE external_id='82'").get().team_name,'Time 82');
+ assert.equal(db.prepare('SELECT points FROM beta_scores WHERE member_id=? AND round=37').get(ids.find(m=>m.external_id==='80').id).points,9000);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM beta_scores').get().n,2);
+ assert.equal((await syncRound(env,source,101,{manual:true})).state,'busy');
+ source.market=async()=>({season:null,round:38,status:2,gameOver:false});source.team=async({externalId,round})=>({externalId,round,points:100,season:null,roundEvidence:true,teamName:'Oficial '+externalId});
+ const names=await syncRound(env,source,116,{manual:true});assert.equal(names.namesOnly,true);assert.equal(names.renamed,1);assert.equal(names.updated,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM beta_scores').get().n,2);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM beta_members').get().n,3);
+});

@@ -1,6 +1,6 @@
 import {cartolaEnabled,readCartolaMarket,readCartolaTeam} from './cartola-provider.js';
 const clock=()=>Math.floor(Date.now()/1000),season=2026,limit=8;
-const stateKey='beta-sync-state',leaseKey='beta-sync-lease';
+const stateKey='beta-sync-state',manualKey='beta-sync-manual-state',leaseKey='beta-sync-lease';
 const meta=async(db,key)=>(await db.prepare('SELECT value FROM arena_meta WHERE key=?').bind(key).first())?.value;
 const put=(db,key,value)=>db.prepare('INSERT INTO arena_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,String(value));
 function decode(value){try{return JSON.parse(value);}catch{return null;}}
@@ -10,36 +10,51 @@ function recordFailure(state,e,stage,time){state.issue={stage,code:knownCodes.ha
 const defaultSource={market:readCartolaMarket,team:readCartolaTeam};
 export async function syncStatus(env){
  const saved=env.DB?decode(await meta(env.DB,stateKey)):null;
- return {enabled:syncEnabled(env),season,policy:'final-only',intervalMinutes:15,last:saved?.mode==='partial'?null:saved??null};
+ return {enabled:syncEnabled(env),season,policy:'final-only',intervalMinutes:15,last:saved?.mode==='partial'?null:saved??null,manual:env.DB?decode(await meta(env.DB,manualKey)):null};
 }
 // Only a confirmed reopened market or end of season permits automatic final results.
-export async function syncRound(env,source=defaultSource,time=clock()){
- if(!syncEnabled(env)||!env.DB||env.BETA_ENABLED!=='true')return {state:'disabled'};
+export async function syncRound(env,source=defaultSource,time=clock(),{manual=false}={}){
+ if(!(manual?cartolaEnabled(env):syncEnabled(env))||!env.DB||env.BETA_ENABLED!=='true')return {state:'disabled'};
  const db=env.DB;
  if(await meta(db,'beta')!=='1')return {state:'disabled'};
- const previous=decode(await meta(db,stateKey));if(previous?.retryAfter>time)return {state:'backoff',retryAfter:previous.retryAfter};
+ const key=manual?manualKey:stateKey,previous=decode(await meta(db,key)),other=decode(await meta(db,manual?stateKey:manualKey));const retryAfter=Math.max(previous?.retryAfter??0,other?.retryAfter??0);if(retryAfter>time)return {state:'backoff',retryAfter};
  const lock=await db.prepare("INSERT INTO arena_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(arena_meta.value AS INTEGER)<=?").bind(leaseKey,String(time+120),time).run();
  if(lock.meta.changes!==1)return {state:'busy'};
- let state={state:'waiting',at:time,season,round:null,mode:null,updated:0,failed:0},stage='market';
+ let state={state:'waiting',at:time,season,round:null,mode:null,updated:0,renamed:0,failed:0,remaining:null},stage='market';
  try{
   const market=await source.market();state.round=market.round;
-  if(market.season!==season){state.state='season-unverified';return state;}
+  const verified=market.season===season;
+  // A manual identity-only lookup is safe without season evidence; never write scores then.
+  if(!verified&&(!manual||market.season!==null)){state.state='season-unverified';return state;}
   if(!Number.isInteger(market.round)||market.round<1||market.round>38){state.state='invalid-round';return state;}
-  const round=market.gameOver===true?(market.round===38?38:null):market.status===1?market.round-1:null;
+  const round=market.gameOver===true?(market.round===38?38:null):(market.status===1||(manual&&market.status===2))?market.round-1:null;
   if(!round||round<1){state.state='waiting-market';return state;}
-  state.round=round;state.mode='final';
+  state.round=round;state.mode='final';state.namesOnly=!verified;
   // Rotate past failed members; retry on the next cycle instead of starving the rest.
   const cursor=previous?.mode==='final'&&previous.round===round&&typeof previous.cursor==='string'?previous.cursor:'';
-  const select=after=>db.prepare("SELECT m.id,m.external_id FROM beta_members m WHERE m.status='approved' AND m.external_id NOT LIKE 'pending:%' AND m.id>? AND NOT EXISTS(SELECT 1 FROM beta_scores s WHERE s.member_id=m.id AND s.round=?) ORDER BY m.id LIMIT ?").bind(after,round,limit).all();
+  const eligible="m.status='approved' AND m.external_id NOT LIKE 'pending:%' AND (m.team_name='Time '||m.external_id"+(verified?" OR NOT EXISTS(SELECT 1 FROM beta_scores s WHERE s.member_id=m.id AND s.round=?)":"")+")";
+  const args=verified?[round]:[];
+  const select=after=>db.prepare("SELECT m.id,m.external_id,m.team_name FROM beta_members m WHERE "+eligible+" AND m.id>? ORDER BY m.id LIMIT ?").bind(...args,after,manual?4:limit).all();
   let members=(await select(cursor)).results;
   if(!members.length&&cursor)members=(await select('')).results;
-  if(!members.length){state.state='up-to-date';return state;}
+  const count=async()=>Number((await db.prepare("SELECT COUNT(*) AS n FROM beta_members m WHERE "+eligible).bind(...args).first()).n);
+  if(!members.length){state.state=verified?'up-to-date':'season-unverified';state.remaining=0;return state;}
   stage='team';
   for(const m of members){
    try{
     const d=await source.team({externalId:m.external_id,round});
-    const contextual=d.season===null&&market.season===season&&(market.gameOver===true?round===38:market.status===1&&round===market.round-1);
-    if(d.roundEvidence!==true||(d.season!==season&&!contextual)||d.round!==round||d.externalId!==m.external_id||typeof d.points!=='number'||!Number.isFinite(d.points)||Math.abs(d.points)>1000)throw Error('Pontuação, atletas ou temporada não confirmados.');
+    const contextual=d.season===null&&verified&&(market.gameOver===true?round===38:(market.status===1||(manual&&market.status===2))&&round===market.round-1);
+    if(d.roundEvidence!==true||d.round!==round||d.externalId!==m.external_id||typeof d.points!=='number'||!Number.isFinite(d.points)||Math.abs(d.points)>1000||(d.season!==null&&d.season!==season))throw Error('Pontuação, atletas ou temporada não confirmados.');
+    const name=d.teamName;
+    if(typeof name==='string'&&name.length>=2&&name.length<=80&&name===name.trim()&&!/[\x00-\x1f\x7f]/.test(name)&&name!=='Time '+m.external_id){
+     const predicate="id=? AND external_id=? AND status='approved' AND team_name='Time '||external_id";
+     const [_,renamed]=await db.batch([
+      db.prepare("INSERT INTO beta_audit(member_id,action,detail,created_at) SELECT id,'rename',?,? FROM beta_members WHERE "+predicate).bind(JSON.stringify({source:'cartola',round,field:'team_name'}),time,m.id,m.external_id),
+      db.prepare('UPDATE beta_members SET team_name=? WHERE '+predicate).bind(name,m.id,m.external_id)
+     ]);state.renamed+=renamed.meta.changes;
+    }
+    if(!verified)continue;
+    if(d.season!==season&&!contextual)throw Error('Temporada não confirmada.');
     const seasonEvidence=contextual?'current-market-context':'explicit-team-season';
     const points=Math.round(d.points*100),condition="m.id=? AND m.external_id=? AND m.status='approved' AND NOT EXISTS(SELECT 1 FROM beta_scores s WHERE s.member_id=m.id AND s.round=?)";
     const [_,written]=await db.batch([
@@ -49,10 +64,11 @@ export async function syncRound(env,source=defaultSource,time=clock()){
    }catch(e){state.failed++;recordFailure(state,e,'team',time);if(e.status===503){state.state='source-limited';break;}}
    finally{state.cursor=m.id;}
   }
-  if(state.state!=='source-limited')state.state=state.failed?'incomplete':'updated';
+  state.remaining=await count();
+  if(state.state!=='source-limited')state.state=state.failed?'incomplete':!verified?'season-unverified':state.remaining?'pending':'updated';
   return state;
  }catch(e){recordFailure(state,e,stage,time);state.state=e.status===503?'source-limited':'source-unavailable';return state;}
- finally{await put(db,stateKey,JSON.stringify(state)).run();}
+ finally{await put(db,key,JSON.stringify(state)).run();if(manual)await db.prepare('UPDATE arena_meta SET value=? WHERE key=? AND value=?').bind(String(time+15),leaseKey,String(time+120)).run();}
 }
 // Keep the authenticated endpoint compatible, but never expose stale partial estimates.
 export async function liveRanking(env,memberId,time=clock()){
