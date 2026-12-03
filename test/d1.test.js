@@ -199,11 +199,12 @@ test('beta: divulgação usa pontos reais, exige admin e distingue classificaç�
  assert.equal((await call('/api/beta/admin/turn',post({start:21}))).status,400);
  assert.equal((await call('/api/beta/admin/turn',post({start:20}))).status,200);
  const config=await(await call('/api/beta/admin/turn',{headers})).json();assert.deepEqual(config,{start:20,end:38,latestRound:null});
+ const empty=await(await call('/api/beta/admin/share?round=32',{headers})).json();assert.equal(empty.summary.covered,0);assert.equal(empty.summary.average,null);assert.equal(empty.summary.roundComplete,false);assert.equal(empty.exports.recap,false);assert.equal(empty.exports.better,false);
  assert.equal((await call('/api/beta/admin/manual',post({authorized:true,teams:[{externalId:'123',teamName:'Time A'},{externalId:'124',teamName:'Time B'}]}))).status,201);
  assert.equal((await call('/api/beta/admin/scores/batch',post({round:35,rows:'123;100\n124;0',apply:true}))).status,200);
  assert.equal((await call('/api/beta/admin/scores/batch',post({round:36,rows:'123;80\n124;90',apply:true}))).status,200);
  const r=await call(route,{headers});assert.equal(r.status,200);const d=await r.json();
- assert.equal(d.complete,false);assert.match(d.messages.mito,/Time A.*100,00/);assert.match(d.messages.better,/🥇 Time B/);assert.match(d.messages.top,/1º Time A.*180,00/);assert.match(d.messages.top,/provisória/);assert.match(d.messages.duel,/Vencedor: Time B/);assert.match(d.messages.duel,/Volta/);
+ assert.deepEqual(d.summary,{participants:2,covered:2,roundComplete:true,expected:34,registered:4,missing:30,average:8500,highest:9000,lowest:8000});assert.equal(d.exports.recap,true);assert.match(d.messages.recap,/2\/2 times/);assert.equal(d.complete,false);assert.match(d.messages.mito,/Time A.*100,00/);assert.match(d.messages.better,/🥇 Time B/);assert.match(d.messages.top,/1º Time A.*180,00/);assert.match(d.messages.top,/provisória/);assert.match(d.messages.duel,/Vencedor: Time B/);assert.match(d.messages.duel,/Volta/);
  assert.equal((await call('/api/beta/admin/share?round=39',{headers})).status,400);
  const ignored=await(await call('/api/beta/admin/share?start=1&round=36',{headers})).json();assert.equal(ignored.start,20);
  assert.equal((await(await call('/api/beta/admin/turn',{headers})).json()).latestRound,36);

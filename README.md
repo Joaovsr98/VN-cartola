@@ -147,3 +147,6 @@ Cron de 15 minutos (96 verificações máximas de mercado por dia, antes 1.440),
 
 ### v0.8.15 — Sincronizar times cadastrados
 Admin > Fonte externa: consulta até quatro times aprovados por clique, recupera apenas nomes genéricos `Time ID` e grava a última rodada anterior confirmada sem substituir pontos. Ação exige autorização da fonte, sessão administrativa e confirmação. Independente da flag de agendamento; compartilha bloqueio e backoff. Com temporada não informada, somente nomes são gravados após validação de identidade e rodada; nenhum ponto. Sem mudanças de esquema, armazenamento de escudos, credenciais ou IDs reais em testes. CI e homologação do Worker obrigatórios.
+
+### v0.8.16 — Central de comunicação, fase 1
+Aba WhatsApp com cobertura real da rodada e do turno, média somente dos times com pontos, extremos e novo resumo. Preserva regras atuais de Mito do Turno (maior pontuação individual), Top 32 e duelos informados. Exporta PNG local no navegador, com paginação, sem upload, CDN, escudos ou serviços pagos; bloqueia cards sem dados suficientes e sinaliza apuração provisória. Textos e links WhatsApp permanecem. Sem migração ou alterações nas pontuações. Testes de paginação e cobertura; exportação em Chrome/Safari e homologação física pendentes. Automação de confrontos e escudos ficam fora deste lote.

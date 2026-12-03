@@ -89,3 +89,6 @@ body[data-section=beta] .desktop-nav{display:none}
 .admin-page .admin-tabs{grid-template-columns:repeat(6,minmax(0,1fr))}#betaTurnForm{max-width:520px}#betaGoSettings{margin:0 0 12px}@media(max-width:640px){.admin-page .admin-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 #betaLivePanel{margin:12px 0;padding:10px;border:1px solid var(--border);border-radius:10px}#betaLivePanel summary{cursor:pointer;font-weight:700}.beta-live-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:10px 4px;border-bottom:1px solid var(--border)}.beta-live-row small{grid-column:1/-1}.beta-live-row strong{overflow-wrap:anywhere}
+
+/* Central de comunicação: mantém a identidade clara da administração. */
+#betaShareOverview:not(:empty){margin:16px 0}#betaShareMessages article{display:flex;flex-direction:column;align-items:flex-start;gap:6px;box-shadow:0 3px 12px #172c3b0a;border-top:3px solid #caa04d;padding:16px}#betaShareMessages article h3{margin:0}#betaShareMessages textarea{flex:1;min-height:140px}#betaShareMessages .share-report-tag{font-size:13px;color:#52616e;margin:0}#betaShareMessages .share-page-controls{display:flex;gap:6px;flex-wrap:wrap}#betaShareMessages button:disabled{opacity:.6}#betaShareMessages article a,#betaShareMessages article button{max-width:100%;white-space:normal}#betaShareOverview:empty{display:none}

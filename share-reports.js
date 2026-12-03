@@ -47,5 +47,10 @@ export async function shareReports(db,q){
  const result=x.points==null||y.points==null?'Aguardando pontuação dos dois times.':x.points===y.points?'🤝 Empate.':'🏆 Vencedor: '+name(x.points>y.points?x.name:y.name);
  duel='⚔️ *DUELOS — PONTOS CORRIDOS*\n📅 Rodada '+round+'\n🔄 '+(leg==='ida'?'Ida':'Volta')+'\n\n'+name(x.name)+' ('+pts(x.points)+') × ('+pts(y.points)+') '+name(y.name)+'\n\n'+result+'\nConfronto informado pelo organizador; pontuação de liga ainda não definida.'+sign;
  }
- return {start,end,round,complete,cutoffTie:tie,messages:{mito,better,top,duel}};
+ const participants=teams.length,expected=participants*(round-start+1),registered=teams.reduce((sum,t)=>sum+t.played,0);
+ const roundComplete=participants>0&&covered===participants;
+ const average=covered?Math.round(rows.reduce((sum,t)=>sum+t.points,0)/covered):null;
+ const summary={participants,covered,roundComplete,expected,registered,missing:expected-registered,average,highest:rows[0]?.points??null,lowest:rows.at(-1)?.points??null};
+ const recap='📊 *RESUMO DA RODADA*\n📅 Rodada '+round+'\n'+(roundComplete?'Todos os times com lançamento':'Apuração parcial')+'\n\n'+covered+'/'+participants+' times com pontos\nMédia dos times com pontos: '+pts(average)+'\nMaior pontuação: '+pts(summary.highest)+'\nMenor pontuação: '+pts(summary.lowest)+'\nCobertura do turno até a rodada: '+registered+'/'+expected+' lançamentos'+sign;
+ return {start,end,round,complete,cutoffTie:tie,summary,messages:{mito,better,top,duel,recap},exports:{mito:best.results.length>0,better:covered>0,top:scored.length>0,duel:Boolean(a&&b)&&!duel.includes('Aguardando pontuação dos dois times.'),recap:covered>0}};
 }
