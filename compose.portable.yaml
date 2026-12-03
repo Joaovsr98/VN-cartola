@@ -1,0 +1,26 @@
+name: vn-arena-portable-lab
+services:
+  arena:
+    build:
+      context: .
+      target: portable
+    environment:
+      PORTABLE_ADMIN_TOKEN: ${PORTABLE_ADMIN_TOKEN:?Defina token exclusivo de teste}
+      PORTABLE_INIT_DEMO: "true"
+      PORTABLE_DB: /app/data/portable.sqlite
+      PORTABLE_ORIGIN: http://localhost:3001
+      HOST: 0.0.0.0
+      PORT: "3001"
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - portable_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  portable_data:

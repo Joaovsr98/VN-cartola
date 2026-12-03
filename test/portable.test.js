@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import worker from '../worker.js';
+import {migrationSql,createPortableDb,validatePortableDb,sqliteBinding} from '../portable-db.js';
+import {portableEnv} from '../portable-server.js';
+import {backupDatabase} from '../scripts/backup.js';
+const token='synthetic-only-admin-token-1234567890';
+test('portable: restore 29 synthetic members, scores, session, audit and Worker routes',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'arena-portable-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const path=join(dir,'beta.sqlite'),secret='a'.repeat(64),hash=createHash('sha256').update(secret).digest('hex');
+ let sql=migrationSql();
+ for(let i=1;i<=29;i++)sql+=`\nINSERT INTO beta_invites VALUES ('invite-${i}',1,9999999999); INSERT INTO beta_members VALUES ('member-${i}','invite-${i}','${i===1?hash:'hash-'+i}','Synthetic ${i}','${900000+i}','approved',1); INSERT INTO beta_scores VALUES ('member-${i}',37,${9000+i}); INSERT INTO beta_audit VALUES (${i},'member-${i}','score','{}',1);`;
+ const counts=createPortableDb(path,sql);assert.equal(counts.beta_members,29);assert.equal(counts.beta_scores,29);assert.equal(counts.beta_audit,29);
+ const db=new DatabaseSync(path);const env=portableEnv(db,token);const origin='http://localhost:3001',call=(p,options={})=>worker.fetch(new Request(origin+p,options),env);
+ const admin={Authorization:'Bearer '+token};
+ assert.equal((await call('/api/beta/admin/members')).status,401);
+ assert.equal((await call('/api/beta/admin/members',{headers:admin})).status,200);
+ assert.equal((await(await call('/api/beta/status')).json()).enabled,true);
+ assert.equal((await(await call('/api/beta/admin/cartola/status',{headers:admin})).json()).enabled,false);
+ assert.equal((await(await call('/api/beta/admin/sync/status',{headers:admin})).json()).enabled,false);
+ assert.equal((await call('/admin/')).status,200);assert.equal((await call('/admin-ui.js')).status,200);
+ const login=await call('/api/beta/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({accessKey:secret})});
+ assert.equal(login.status,200);const cookie=login.headers.get('Set-Cookie');assert.match(cookie,/Secure; HttpOnly; SameSite=Strict/);
+ const session={Cookie:cookie.split(';')[0]};const rank=await(await call('/api/beta/ranking?round=37',{headers:session})).json();assert.equal(rank.ranking.length,29);assert.equal(rank.ranking[0].total,9029);
+ assert.equal((await call('/api/beta/admin/share',{headers:admin})).status,200);
+ const copy=join(dir,'restored.sqlite');await backupDatabase(path,copy);
+ const restored=new DatabaseSync(copy);try{assert.equal(validatePortableDb(restored).beta_sessions,1);assert.equal(restored.prepare('SELECT SUM(points) n FROM beta_scores').get().n,261435);const r=await worker.fetch(new Request(origin+'/api/beta/me',{headers:session}),portableEnv(restored,token));assert.equal(r.status,200);}finally{restored.close();db.close();}
+ assert.throws(()=>createPortableDb(path,sql));assert.equal(existsSync(path),true);
+});
+test('portable: rejects malformed or foreign-key-invalid restore, atomic batch rollback',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'arena-portable-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));const path=join(dir,'beta.sqlite');
+ assert.throws(()=>createPortableDb(path,'CREATE TABLE wrong(id INTEGER);'));assert.equal(existsSync(path),false);
+ createPortableDb(path);const db=new DatabaseSync(path);t.after(()=>db.close());const binding=sqliteBinding(db);
+ await assert.rejects(binding.batch([binding.prepare("INSERT INTO arena_meta VALUES ('synthetic','1')"),binding.prepare("INSERT INTO beta_scores VALUES ('unknown',37,1)")]));
+ assert.equal(await binding.prepare("SELECT * FROM arena_meta WHERE key='synthetic'").first(),null);
+});

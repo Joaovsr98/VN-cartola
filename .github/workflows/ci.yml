@@ -70,6 +70,19 @@ jobs:
           docker compose down
           docker compose up -d --wait --wait-timeout 90
           curl --fail --silent -H 'Content-Type: application/json' -d '{"username":"docker_ci","password":"test-participant-12345"}' http://127.0.0.1:3000/api/account/login
+      - name: Portable beta container smoke
+        env:
+          PORTABLE_ADMIN_TOKEN: synthetic-only-admin-token-1234567890
+        run: |
+          docker compose -f compose.portable.yaml up -d --build --wait --wait-timeout 90
+          curl --fail --silent http://localhost:3001/api/beta/status | grep -F '"enabled":true'
+          curl --fail --silent http://localhost:3001/admin/ >/dev/null
+          curl --fail --silent -H "Authorization: Bearer $PORTABLE_ADMIN_TOKEN" http://localhost:3001/api/beta/admin/members >/dev/null
+      - name: Cleanup portable lab
+        if: always()
+        env:
+          PORTABLE_ADMIN_TOKEN: synthetic-only-admin-token-1234567890
+        run: docker compose -f compose.portable.yaml down -v
       - name: Cleanup
         if: always()
         run: docker compose down -v

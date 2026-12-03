@@ -156,3 +156,6 @@ Homologação 0.8.15: lançamento manual, relatórios e envio confirmados pelo o
 
 ### v0.8.17 — Diagnóstico HTTP 520
 Retry manual de mercado após 60 s de HTTP 520, sujeito ao lease compartilhado de até 120 s; cron e backoff automático de 15 minutos preservados. Bloqueios explícitos 401/403/429 e demais falhas mantêm proteções. Logs sanitizados de respostas HTTP não exitosas (exceto retornos tratados antes), categoria, status, latência e Ray ID validado; sem IDs de time, corpo ou credenciais. Não altera domínio, cabeçalhos de requisição, permissões ou D1. Teste real em Live Logs pendente.
+
+## Piloto de portabilidade
+[Laboratório Docker do beta D1 e runbook](docs/portability.md). Não substitui produção nem autoriza consultas externas.
