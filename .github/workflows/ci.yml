@@ -74,10 +74,19 @@ jobs:
         env:
           PORTABLE_ADMIN_TOKEN: synthetic-only-admin-token-1234567890
         run: |
-          docker compose -f compose.portable.yaml up -d --build --wait --wait-timeout 90
+          docker compose -f compose.portable.yaml up -d --build --wait --wait-timeout 90 || { docker compose -f compose.portable.yaml logs --tail=40; exit 1; }
           curl --fail --silent http://localhost:3001/api/beta/status | grep -F '"enabled":true'
           curl --fail --silent http://localhost:3001/admin/ >/dev/null
           curl --fail --silent -H "Authorization: Bearer $PORTABLE_ADMIN_TOKEN" http://localhost:3001/api/beta/admin/members >/dev/null
+      - name: Portable beta persistence across container recreation
+        env:
+          PORTABLE_ADMIN_TOKEN: synthetic-only-admin-token-1234567890
+        run: |
+          base=http://localhost:3001
+          curl --fail --silent -H "Authorization: Bearer $PORTABLE_ADMIN_TOKEN" -H "Origin: $base" -H 'Content-Type: application/json' -d '{"authorized":true,"teams":[{"externalId":"999000001","teamName":"Synthetic CI"}]}' "$base/api/beta/admin/manual" | grep -F '"status":"created"'
+          docker compose -f compose.portable.yaml down
+          docker compose -f compose.portable.yaml up -d --wait --wait-timeout 90
+          curl --fail --silent -H "Authorization: Bearer $PORTABLE_ADMIN_TOKEN" "$base/api/beta/admin/members" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;const d=JSON.parse(s);if(d.members.length!==1||d.members[0].team_name!=="Synthetic CI"||d.members[0].status!=="approved")process.exit(1)'
       - name: Cleanup portable lab
         if: always()
         env:

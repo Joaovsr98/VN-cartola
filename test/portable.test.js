@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import worker from '../worker.js';
 import {migrationSql,createPortableDb,validatePortableDb,sqliteBinding} from '../portable-db.js';
-import {portableEnv} from '../portable-server.js';
+import {portableEnv,createPortableServer} from '../portable-server.js';
 import {backupDatabase} from '../scripts/backup.js';
 const token='synthetic-only-admin-token-1234567890';
 test('portable: restore 29 synthetic members, scores, session, audit and Worker routes',async t=>{
@@ -40,4 +40,19 @@ test('portable: rejects malformed or foreign-key-invalid restore, atomic batch r
  createPortableDb(path);const db=new DatabaseSync(path);t.after(()=>db.close());const binding=sqliteBinding(db);
  await assert.rejects(binding.batch([binding.prepare("INSERT INTO arena_meta VALUES ('synthetic','1')"),binding.prepare("INSERT INTO beta_scores VALUES ('unknown',37,1)")]));
  assert.equal(await binding.prepare("SELECT * FROM arena_meta WHERE key='synthetic'").first(),null);
+});
+
+test('portable HTTP: host enforcement, origin enforcement, secure response and actual health probe',async t=>{
+ const {get}=await import('node:http');const {once}=await import('node:events');const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');
+ const db=new DatabaseSync(':memory:');db.exec(migrationSql());const env=portableEnv(db,token),origin='http://localhost:3001';
+ const server=createPortableServer(env,origin);server.listen(0,'127.0.0.1');await once(server,'listening');t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();});
+ const port=server.address().port;
+ const call=(host,path)=>new Promise((resolve,reject)=>{get({hostname:'127.0.0.1',port,path,headers:{Host:host}},res=>{let body='';res.on('data',c=>body+=c);res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body}));}).on('error',reject);});
+ assert.equal((await call('wrong.test','/api/beta/status')).status,403);
+ const health=await call('localhost:3001','/api/beta/status');assert.equal(health.status,200);assert.equal(JSON.parse(health.body).enabled,true);assert.equal(health.headers['x-vn-storage'],'sqlite');
+ assert.equal((await call('localhost:3001','/admin/')).headers['x-robots-tag'],'noindex, nofollow');
+ const denied=await new Promise((resolve,reject)=>{const r=server.address();import('node:http').then(({request})=>{const req=request({hostname:'127.0.0.1',port:r.port,path:'/api/beta/admin/turn',method:'POST',headers:{Host:'localhost:3001',Origin:'http://wrong.test',Authorization:'Bearer '+token,'Content-Type':'application/json'}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});req.on('error',reject);req.end('{"start":20}');}).catch(reject);});
+ assert.equal(denied,403);
+ await promisify(execFile)(process.execPath,['scripts/portable-health.js'],{env:{...process.env,PORT:String(port),PORTABLE_ORIGIN:origin}});
+ await assert.rejects(promisify(execFile)(process.execPath,['scripts/portable-health.js'],{env:{...process.env,PORT:String(port),PORTABLE_ORIGIN:'http://wrong.test'}}));
 });

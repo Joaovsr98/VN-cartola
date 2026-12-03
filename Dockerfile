@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS base
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS base
 WORKDIR /app
 COPY --chown=node:node package.json server.js store.js core.js leagues.js provider.js imports.js analytics.js worker.js demo-ranking.js competition.js d1.js beta.js admin-page.js cartola-provider.js pilot-scores.js share-reports.js cartola-sync.js intelligence.js ./
 COPY --chown=node:node public ./public
@@ -19,7 +19,7 @@ COPY --chown=node:node portable-db.js portable-server.js ./
 COPY --chown=node:node migrations ./migrations
 ENV PORT=3001
 EXPOSE 3001
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 CMD ["node","-e","fetch('http://127.0.0.1:3001/api/beta/status',{headers:{Host:'localhost:3001'}}).then(async r=>{if(!r.ok||!(await r.json()).enabled)process.exit(1)}).catch(()=>process.exit(1))"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 CMD ["node","scripts/portable-health.js"]
 CMD ["node","portable-server.js"]
 
 FROM base AS runtime
