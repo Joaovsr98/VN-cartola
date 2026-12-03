@@ -1,4 +1,5 @@
 import {makeReportPages,downloadReportPage} from './report-card.js?v=0.8.16';
+import {compatibleShareText,whatsappLink} from './share-text.js?v=0.8.16';
 const $=s=>document.querySelector(s),el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;},status=$('#betaStatus');
 let cartolaAvailable=false;
 let adminActive=false,adminOffset=0,adminNext=null,adminQuery='',adminFilter='all',adminView='members';
@@ -83,16 +84,17 @@ $('#betaShareForm').onsubmit=run(async e=>{
    const provisional=key==='mito'||key==='top'?!d.complete||d.cutoffTie:!s.roundComplete;
    const tag=el('p',!d.exports[key]?'Sem dados suficientes':provisional?'Apuração provisória':'Resultados registrados');tag.className='share-report-tag';
    area.readOnly=true;area.rows=key==='top'?12:7;area.setAttribute('aria-label',title);area.value=d.messages[key];copy.type=png.type='button';
-   copy.onclick=async()=>{try{await navigator.clipboard.writeText(area.value);notice.textContent='Mensagem copiada.';}catch{area.focus();area.select();notice.textContent='Copie o texto selecionado.';}};
-   link.href='https://wa.me/?text='+encodeURIComponent(area.value);link.target='_blank';link.rel='noopener noreferrer';link.className='share-whatsapp';
+   copy.onclick=async()=>{if(seq!==shareSequence||!adminActive)return;try{await navigator.clipboard.writeText(area.value);notice.textContent='Mensagem copiada.';}catch{area.focus();area.select();notice.textContent='Copie o texto selecionado.';}};
+   link.href=whatsappLink(area.value);link.target='_blank';link.rel='noopener noreferrer';link.className='share-whatsapp';link.textContent='Abrir WhatsApp (compatível)';
+   const safeCopy=el('button','Copiar sem ícones');safeCopy.type='button';safeCopy.onclick=async()=>{if(seq!==shareSequence||!adminActive)return;try{await navigator.clipboard.writeText(compatibleShareText(area.value));notice.textContent='Mensagem compatível copiada.';}catch{notice.textContent='Não foi possível copiar. Use Abrir WhatsApp (compatível).';}};
    png.disabled=!d.exports[key];png.onclick=run(async()=>{
     if(seq!==shareSequence||!adminActive)return;
-    const pages=makeReportPages(d.messages[key]);const controls=el('div');controls.className='share-page-controls';
+    const pages=makeReportPages(compatibleShareText(d.messages[key]));const controls=el('div');controls.className='share-page-controls';
     if(pages.length===1){await downloadReportPage({lines:pages[0],round:d.round,key,page:1,total:1,provisional});return;}
     for(let i=0;i<pages.length;i++){const b=el('button','Página '+(i+1));b.type='button';b.onclick=run(async()=>{if(seq!==shareSequence||!adminActive)return;await downloadReportPage({lines:pages[i],round:d.round,key,page:i+1,total:pages.length,provisional});});controls.append(b);}
     card.querySelector('.share-page-controls')?.remove();card.append(controls);notice.textContent='Card dividido em '+pages.length+' imagens. Escolha as páginas.';
    });
-   card.append(label,tag,area,copy,link,png);root.append(card);
+   card.append(label,tag,area,copy,safeCopy,link,png);root.append(card);
   }
   notice.textContent=s.covered===0?'Nenhum time com pontuação nesta rodada. Imagens sem dados estão desabilitadas.':s.roundComplete?'Relatórios gerados. Confira a cobertura do turno antes de enviar.':'Relatórios provisórios: faltam pontos de '+(s.participants-s.covered)+' times.';
  }catch(err){if(seq===shareSequence)notice.textContent=err.message;}
