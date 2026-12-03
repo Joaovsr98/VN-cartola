@@ -3,7 +3,7 @@ import {validScore} from './core.js';
 import {cartolaEnabled,readCartolaTeam,readCartolaSearch,readCartolaMarket,readCartolaLineup,readCartolaAthletes,estimatePartial} from './cartola-provider.js';
 import {scoreBatchInput,scoreBatchStatements} from './pilot-scores.js';
 import {shareReports,readTurn,saveTurn} from './share-reports.js';
-import {syncStatus,liveRanking} from './cartola-sync.js';
+import {syncStatus,syncRound,liveRanking} from './cartola-sync.js';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -63,6 +63,11 @@ export async function betaRoute(req,env,path,readInput,json){
   }
   await requireAdmin(req,env);
   if(path==='/api/beta/admin/sync/status'&&method==='GET')return reply(await syncStatus(env));
+  if(path==='/api/beta/admin/sync/registered'&&method==='POST'){
+   if(!cartolaEnabled(env))fail(403,'Integração externa desativada. É necessária autorização da fonte.');
+   const d=await readInput(req);if(d.confirm!==true)fail(400,'Confirme a sincronização dos times aprovados.');
+   return reply(await syncRound(env,undefined,undefined,{manual:true}));
+  }
   if(path==='/api/beta/admin/turn'&&method==='GET')return reply(await readTurn(db));
   if(path==='/api/beta/admin/turn'&&method==='POST'){const d=await readInput(req);return reply(await saveTurn(db,d.start));}
   if(path==='/api/beta/admin/share'&&method==='GET')return reply(await shareReports(db,new URL(req.url).searchParams));
