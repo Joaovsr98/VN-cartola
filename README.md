@@ -153,3 +153,6 @@ Aba WhatsApp com cobertura real da rodada e do turno, média somente dos times c
 
 ### v0.8.16 — Compatibilidade WhatsApp
 Homologação 0.8.15: lançamento manual, relatórios e envio confirmados pelo organizador, mas emojis decorativos chegaram como caracteres de substituição. A causa do cliente WhatsApp não foi reproduzida. Link padrão e opção Copiar sem ícones retiram apenas marcadores decorativos do relatório, preservam posições, acentos, nomes e quebras; Copiar mensagem mantém o texto original. Testes verificam ida e volta da URL UTF-8. PNG usa texto compatível, proporção 1080×1350 e paginação de 21 linhas. Escudos não implementados; teste real do WhatsApp, Chrome e Safari pendentes. HTTP 520 permanece fora deste lote.
+
+### v0.8.17 — Diagnóstico HTTP 520
+Retry manual de mercado após 60 s de HTTP 520, sujeito ao lease compartilhado de até 120 s; cron e backoff automático de 15 minutos preservados. Bloqueios explícitos 401/403/429 e demais falhas mantêm proteções. Logs sanitizados de respostas HTTP não exitosas (exceto retornos tratados antes), categoria, status, latência e Ray ID validado; sem IDs de time, corpo ou credenciais. Não altera domínio, cabeçalhos de requisição, permissões ou D1. Teste real em Live Logs pendente.

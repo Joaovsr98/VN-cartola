@@ -15,3 +15,9 @@ test('provider: formato histórico observado, sem temporada e com rodada atual d
  await assert.rejects(readCartolaTeam(input,async()=>Response.json({...data,atletas:data.atletas.map((a,i)=>i===0?{...a,rodada_id:37}:a)})),{status:502});
  const partial=await readCartolaTeam(input,async()=>Response.json({...data,atletas:data.atletas.slice(0,11)}));assert.equal(partial.roundEvidence,false);
 });
+
+test('provider: diagnóstico 520 registra apenas metadados sanitizados',async t=>{
+ const lines=[];t.mock.method(console,'warn',s=>lines.push(JSON.parse(s)));
+ await assert.rejects(readCartolaTeam(input,async()=>new Response('private body',{status:520,headers:{'cf-ray':'abcdef0123456789-GRU'}})),{upstreamStatus:520});
+ assert.equal(lines.length,1);assert.equal(lines[0].status,520);assert.equal(lines[0].operation,'team');assert.equal(lines[0].rayId,'abcdef0123456789-GRU');assert.ok(Number.isFinite(lines[0].elapsedMs));assert.deepEqual(Object.keys(lines[0]).sort(),['elapsedMs','event','operation','rayId','status']);
+});

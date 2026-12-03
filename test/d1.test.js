@@ -306,3 +306,18 @@ test('beta: sincronização manual preserva nomes personalizados e pontos existe
  const names=await syncRound(env,source,116,{manual:true});assert.equal(names.namesOnly,true);assert.equal(names.renamed,1);assert.equal(names.updated,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM beta_scores').get().n,2);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM beta_members').get().n,3);
 });
+
+test('beta: 520 permite retry manual após 60s, cron preserva 15min e bloqueio explícito permanece',async t=>{
+ const {db,env}=setup(t);db.exec(readFileSync(new URL('../migrations/0002_beta.sql',import.meta.url),'utf8'));Object.assign(env,{BETA_ENABLED:'true',CARTOLA_READ_AUTHORIZED:'true',CARTOLA_AUTOSYNC_ENABLED:'true'});let calls=0,status=520;
+ const source={market:async()=>{calls++;throw Object.assign(Error('upstream'),{status:status===520?502:503,code:status===520?'http':'access-limited',upstreamStatus:status});}};
+ assert.equal((await syncRound(env,source,100)).retryAfter,1000);
+ assert.equal((await syncRound(env,source,159,{manual:true})).retryAfter,160);
+ // The original automatic lease protects concurrent work for up to 120 seconds.
+ assert.equal((await syncRound(env,source,160,{manual:true})).state,'busy');
+ assert.equal((await syncRound(env,source,220,{manual:true})).retryAfter,280);
+ assert.equal((await syncRound(env,source,279,{manual:true})).state,'backoff');
+ assert.equal((await syncRound(env,source,280)).retryAfter,1120);
+ status=429;assert.equal((await syncRound(env,source,280,{manual:true})).retryAfter,1180);
+ assert.equal((await syncRound(env,source,340,{manual:true})).state,'backoff');assert.equal(calls,3);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM beta_scores').get().n,0);
+});
