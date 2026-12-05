@@ -41,12 +41,14 @@ export function createCartolaSource(env,fetcher=(...args)=>globalThis.fetch(...a
   if(!cartolaEnabled(env))fail(403,'access-limited');
   if(!validGatewayInput(op,input))fail(400,'gateway-invalid');
   let r;try{r=await fetcher(origin.origin+'/v1/read',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json',Accept:'application/json',Authorization:'Bearer '+env.CARTOLA_GATEWAY_TOKEN},body:JSON.stringify({operation:op,input}),signal:AbortSignal.timeout(8000)});}catch(e){fail(502,e?.name==='TimeoutError'||e?.name==='AbortError'?'timeout':'network-or-redirect');}
-  if(r.status>=300&&r.status<400)fail(502,'redirect-refused');
-  if([401,403,429].includes(r.status))fail(503,'access-limited');
-  const d=await boundedJson(r);
-  if(!r.ok){const code=gatewayCodes.has(d?.code)?d.code:'gateway-invalid';fail(r.status===503?503:r.status===404?404:502,code,Number.isInteger(d?.upstreamStatus)?d.upstreamStatus:undefined);}
-  if(d?.ok!==true||!validate(op,input,d.data))fail(502,'gateway-invalid');
-  return d.data;
+  try{
+   if(r.status>=300&&r.status<400)fail(502,'redirect-refused');
+   if([401,403,429].includes(r.status))fail(503,'access-limited');
+   const d=await boundedJson(r);
+   if(!r.ok){const code=gatewayCodes.has(d?.code)?d.code:'gateway-invalid';fail(r.status===503?503:r.status===404?404:502,code,Number.isInteger(d?.upstreamStatus)?d.upstreamStatus:undefined);}
+   if(d?.ok!==true||!validate(op,input,d.data))fail(502,'gateway-invalid');
+   return d.data;
+  }catch(e){e.gatewayStatus=r.status;throw e;}
  }
  return {market:()=>read('market',null),team:input=>read('team',input),search:input=>read('search',input),lineup:input=>read('lineup',input),athletes:input=>read('athletes',input)};
 }
@@ -67,4 +69,14 @@ export async function checkCartolaGateway(env,fetcher=(...args)=>globalThis.fetc
  const d=await boundedJson(r);
  if(d?.ok!==true||d.authenticated!==true||d.upstreamQueried!==false)fail(502,'gateway-invalid');
  return {ok:true,authenticated:true,upstreamQueried:false,elapsedMs:Math.max(0,Date.now()-started)};
+}
+
+ // Only fixed codes and numeric HTTP statuses may be exposed in the authenticated admin panel.
+export function cartolaErrorDetails(e){
+ const code=gatewayCodes.has(e?.code)?e.code:'unconfirmed-response';
+ const upstreamStatus=Number.isInteger(e?.upstreamStatus)&&e.upstreamStatus>=100&&e.upstreamStatus<=599?e.upstreamStatus:null;
+ const gatewayStatus=Number.isInteger(e?.gatewayStatus)&&e.gatewayStatus>=100&&e.gatewayStatus<=599?e.gatewayStatus:null;
+ const messages={'timeout':'Tempo limite da consulta.','network-or-redirect':'Falha na conexão ou no transporte.','gateway-config':'Configuração do gateway incompleta ou leitura desativada no Render.','access-limited':'Acesso recusado ou limitado. Interrompa as consultas e verifique autorização e limites.','gateway-invalid':'Resposta do gateway inválida.','invalid-market':'Formato de mercado não reconhecido.','content-type':'A resposta não contém JSON.','redirect-refused':'Redirecionamento recusado.','gateway-limit':'Limite do gateway atingido.'};
+ const error=(messages[code]||'Consulta à fonte externa indisponível ou não confirmada.')+' [código: '+code+(gatewayStatus!==null?' · HTTP gateway '+gatewayStatus:'')+(upstreamStatus!==null?' · HTTP fonte '+upstreamStatus:'')+']';
+ return {error,code,gatewayStatus,upstreamStatus};
 }
