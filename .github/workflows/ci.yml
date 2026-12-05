@@ -13,7 +13,7 @@ jobs:
       - run: npm test
       - name: Verify deployment configuration
         run: |
-          node --input-type=module -e "import assert from 'node:assert/strict'; import {readFileSync} from 'node:fs'; const a=JSON.parse(readFileSync('wrangler.jsonc','utf8')); const b=JSON.parse(readFileSync('wrangler.homologacao.jsonc','utf8')); assert.deepEqual(a,b); assert.equal(a.keep_vars,true); for(const key of ['CARTOLA_READ_AUTHORIZED','CARTOLA_AUTOSYNC_ENABLED','ADMIN_API_TOKEN']) assert.equal(Object.hasOwn(a.vars,key),false);"
+          node --input-type=module -e "import assert from 'node:assert/strict'; import {readFileSync} from 'node:fs'; const a=JSON.parse(readFileSync('wrangler.jsonc','utf8')); const b=JSON.parse(readFileSync('wrangler.homologacao.jsonc','utf8')); assert.deepEqual(a,b); assert.equal(a.keep_vars,true); for(const key of ['CARTOLA_READ_AUTHORIZED','CARTOLA_AUTOSYNC_ENABLED','ADMIN_API_TOKEN','CARTOLA_TRANSPORT','CARTOLA_GATEWAY_ORIGIN','CARTOLA_GATEWAY_TOKEN']) assert.equal(Object.hasOwn(a.vars,key),false);"
       - run: node --check public/app.js && node --check public/market-ui.js && node --check public/beta-ui.js && node --check public/admin-ui.js && node --check cartola-provider.js && node --check pilot-scores.js
   migration:
     runs-on: ubuntu-latest
@@ -73,3 +73,23 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker compose down -v
+
+  gateway-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build dedicated gateway image
+        run: docker build --target gateway -t vn-arena-gateway-ci .
+      - name: Verify isolated gateway runtime
+        run: |
+          docker run -d --name vn-arena-gateway-ci --network none --read-only --cap-drop ALL --security-opt no-new-privileges -e CARTOLA_READ_AUTHORIZED=false vn-arena-gateway-ci
+          for i in $(seq 1 30); do
+            if docker exec vn-arena-gateway-ci node -e "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"; then break; fi
+            sleep 1
+          done
+          docker exec vn-arena-gateway-ci node --input-type=module -e "import assert from 'node:assert/strict'; assert.notEqual(process.getuid(),0); const base='http://127.0.0.1:3000'; const health=await fetch(base+'/health'); assert.equal(health.status,200); assert.deepEqual(await health.json(),{ok:true,mode:'read-only'}); const disabled=await fetch(base+'/v1/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'market',input:null})}); assert.equal(disabled.status,503); assert.equal((await disabled.json()).code,'gateway-config'); assert.equal((await fetch(base+'/arbitrary')).status,404);"
+      - name: Cleanup gateway
+        if: always()
+        run: docker rm -f vn-arena-gateway-ci || true
