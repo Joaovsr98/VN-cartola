@@ -54,3 +54,19 @@ test('gateway client supports search, lineup and athlete points',async t=>{
  const f=await fixture(t,{search:async()=>search,lineup:async()=>lineup,athletes:async()=>athletes});
  assert.deepEqual(await f.client.search('Time'),search);assert.deepEqual(await f.client.lineup({externalId:'123',round:38}),lineup);assert.deepEqual(await f.client.athletes(38),athletes);
 });
+
+test('public liveness supports browser URLs and HEAD without provider access',async t=>{
+ let calls=0;
+ const f=await fixture(t,{market:async()=>{calls++;return market;}},{...env,CARTOLA_READ_AUTHORIZED:'false'});
+ for(const path of ['/','/health','/health/','/health?check=1','/?check=1']){
+  const r=await fetch(f.url+path);
+  assert.equal(r.status,200);
+  assert.deepEqual(await r.json(),{ok:true,mode:'read-only'});
+ }
+ const head=await fetch(f.url+'/health',{method:'HEAD'});
+ assert.equal(head.status,200);assert.equal(await head.text(),'');
+ assert.equal((await fetch(f.url+'/healthcheck')).status,404);
+ assert.equal((await fetch(f.url+'/health',{method:'POST'})).status,404);
+ assert.equal((await fetch(f.url+'/v1/read')).status,404);
+ assert.equal(calls,0);
+});
