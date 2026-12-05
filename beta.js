@@ -4,7 +4,7 @@ import {cartolaEnabled,estimatePartial} from './cartola-provider.js';
 import {createCartolaSource,checkCartolaGateway,gatewayCodes,cartolaErrorDetails} from './cartola-source.js';
 import {scoreBatchInput,scoreBatchStatements} from './pilot-scores.js';
 import {shareReports,readTurn,saveTurn} from './share-reports.js';
-import {syncStatus,syncRound,liveRanking} from './cartola-sync.js';
+import {syncStatus,syncRound,liveRanking,historyOverview,historyBatch} from './cartola-sync.js';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -63,6 +63,11 @@ export async function betaRoute(req,env,path,readInput,json){
    return reply({ok:true},200,adminCookie('',0));
   }
   await requireAdmin(req,env);
+  if(path==='/api/beta/admin/history'&&method==='GET')return reply(await historyOverview(db));
+  if(path==='/api/beta/admin/history/batch'&&method==='POST'){
+   if(!cartolaEnabled(env))fail(403,'Integração externa desativada.');
+   return reply(await historyBatch(env,await readInput(req)));
+  }
   if(path==='/api/beta/admin/sync/status'&&method==='GET')return reply(await syncStatus(env));
   if(path==='/api/beta/admin/sync/registered'&&method==='POST'){
    if(!cartolaEnabled(env))fail(403,'Integração externa desativada. É necessária autorização da fonte.');
