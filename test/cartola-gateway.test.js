@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createGateway} from '../scripts/cartola-gateway.js';
-import {createCartolaSource,directCartolaSource} from '../cartola-source.js';
+import {createCartolaSource,directCartolaSource,checkCartolaGateway} from '../cartola-source.js';
 
 const env={CARTOLA_READ_AUTHORIZED:'true',CARTOLA_TRANSPORT:'gateway',CARTOLA_GATEWAY_TOKEN:'a'.repeat(64),CARTOLA_GATEWAY_ORIGIN:'https://gateway.example'};
 const market={round:38,status:1,season:2026,gameOver:true,source:'external-preview',verifiedSeason:true};
@@ -69,4 +69,25 @@ test('public liveness supports browser URLs and HEAD without provider access',as
  assert.equal((await fetch(f.url+'/health',{method:'POST'})).status,404);
  assert.equal((await fetch(f.url+'/v1/read')).status,404);
  assert.equal(calls,0);
+});
+
+test('authenticated transport diagnostic works with provider disabled and never queries provider',async t=>{
+ let calls=0;
+ const f=await fixture(t,{market:async()=>{calls++;return market;}},{...env,CARTOLA_READ_AUTHORIZED:'false'});
+ const settings={...env,CARTOLA_READ_AUTHORIZED:'false'};
+ const fetcher=(url,opts)=>{assert.equal(url,'https://gateway.example/v1/check');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');return fetch(f.url+'/v1/check',opts);};
+ const result=await checkCartolaGateway(settings,fetcher);
+ assert.equal(result.ok,true);assert.equal(result.authenticated,true);assert.equal(result.upstreamQueried,false);assert.ok(result.elapsedMs>=0);
+ assert.equal((await fetch(f.url+'/v1/check')).status,401);
+ await assert.rejects(checkCartolaGateway({...settings,CARTOLA_GATEWAY_TOKEN:'b'.repeat(64)},fetcher),e=>e.code==='access-limited');
+ assert.equal((await f.call({operation:'market',input:null})).status,503);
+ assert.equal(calls,0);
+});
+test('transport diagnostic rejects unsafe config, redirects and false confirmations',async()=>{
+ let calls=0;
+ const bad=async()=>{calls++;throw Error('unexpected');};
+ await assert.rejects(checkCartolaGateway({...env,CARTOLA_GATEWAY_ORIGIN:'http://example.com'},bad),e=>e.code==='gateway-config');
+ assert.equal(calls,0);
+ await assert.rejects(checkCartolaGateway(env,async()=>new Response(null,{status:302,headers:{Location:'https://example.com'}})),e=>e.code==='redirect-refused');
+ await assert.rejects(checkCartolaGateway(env,async()=>new Response(JSON.stringify({ok:true,authenticated:true,upstreamQueried:true}),{headers:{'Content-Type':'application/json'}})),e=>e.code==='gateway-invalid');
 });

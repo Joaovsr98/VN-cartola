@@ -36,9 +36,7 @@ async function boundedJson(response){
 export function createCartolaSource(env,fetcher=(...args)=>globalThis.fetch(...args)){
  const mode=env.CARTOLA_TRANSPORT??'direct';
  if(mode==='direct')return directCartolaSource;
- if(mode!=='gateway'||!gatewayTokenValid(env.CARTOLA_GATEWAY_TOKEN))fail(503,'gateway-config');
- let origin;try{origin=new URL(env.CARTOLA_GATEWAY_ORIGIN);}catch{fail(503,'gateway-config');}
- if(origin.protocol!=='https:'||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)fail(503,'gateway-config');
+ const origin=gatewayOrigin(env);
  async function read(op,input){
   if(!cartolaEnabled(env))fail(403,'access-limited');
   if(!validGatewayInput(op,input))fail(400,'gateway-invalid');
@@ -51,4 +49,22 @@ export function createCartolaSource(env,fetcher=(...args)=>globalThis.fetch(...a
   return d.data;
  }
  return {market:()=>read('market',null),team:input=>read('team',input),search:input=>read('search',input),lineup:input=>read('lineup',input),athletes:input=>read('athletes',input)};
+}
+
+function gatewayOrigin(env){
+ if(env.CARTOLA_TRANSPORT!=='gateway'||!gatewayTokenValid(env.CARTOLA_GATEWAY_TOKEN))fail(503,'gateway-config');
+ let origin;try{origin=new URL(env.CARTOLA_GATEWAY_ORIGIN);}catch{fail(503,'gateway-config');}
+ if(origin.protocol!=='https:'||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)fail(503,'gateway-config');
+ return origin;
+}
+// Explicit admin-only transport check; no call to the data provider, even when reads are enabled.
+export async function checkCartolaGateway(env,fetcher=(...args)=>globalThis.fetch(...args)){
+ const origin=gatewayOrigin(env),started=Date.now();
+ let r;try{r=await fetcher(origin.origin+'/v1/check',{method:'GET',redirect:'manual',headers:{Accept:'application/json',Authorization:'Bearer '+env.CARTOLA_GATEWAY_TOKEN},signal:AbortSignal.timeout(65000)});}catch(e){fail(502,e?.name==='TimeoutError'||e?.name==='AbortError'?'timeout':'network-or-redirect');}
+ if(r.status>=300&&r.status<400)fail(502,'redirect-refused');
+ if([401,403].includes(r.status))fail(502,'access-limited');
+ if(!r.ok)fail(502,r.status===404?'gateway-invalid':r.status===503?'gateway-config':'http');
+ const d=await boundedJson(r);
+ if(d?.ok!==true||d.authenticated!==true||d.upstreamQueried!==false)fail(502,'gateway-invalid');
+ return {ok:true,authenticated:true,upstreamQueried:false,elapsedMs:Math.max(0,Date.now()-started)};
 }
