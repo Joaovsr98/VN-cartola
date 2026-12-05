@@ -1,7 +1,7 @@
 import {authorizeAdmin} from './d1.js';
 import {validScore} from './core.js';
 import {cartolaEnabled,estimatePartial} from './cartola-provider.js';
-import {createCartolaSource,checkCartolaGateway,gatewayCodes} from './cartola-source.js';
+import {createCartolaSource,checkCartolaGateway,gatewayCodes,cartolaErrorDetails} from './cartola-source.js';
 import {scoreBatchInput,scoreBatchStatements} from './pilot-scores.js';
 import {shareReports,readTurn,saveTurn} from './share-reports.js';
 import {syncStatus,syncRound,liveRanking} from './cartola-sync.js';
@@ -80,13 +80,22 @@ export async function betaRoute(req,env,path,readInput,json){
   if(path==='/api/beta/admin/cartola/status'&&method==='GET')return reply({enabled:cartolaEnabled(env),mode:'read-only-preview'});
   if(path.startsWith('/api/beta/admin/cartola/')&&method==='POST'){
    if(!cartolaEnabled(env))fail(403,'Integração externa desativada. É necessária autorização da fonte.');
-   const operation=path.split('/').at(-1),d=await readInput(req),source=createCartolaSource(env);
+   const operation=path.split('/').at(-1),d=await readInput(req);
+   if(operation==='market'){
+    await externalLimit(db);
+    try{return reply(await externalCache(db,'market','current',()=>createCartolaSource(env).market()));}
+    catch(e){
+     const details=cartolaErrorDetails(e);
+     console.warn(JSON.stringify({event:'cartola-market-diagnostic',code:details.code,gatewayStatus:details.gatewayStatus,upstreamStatus:details.upstreamStatus}));
+     return reply(details,[400,403,404,429,502,503].includes(e?.status)?e.status:502);
+    }
+   }
+   const source=createCartolaSource(env);
    if(!['search','market','preview','partial'].includes(operation))fail(404,'Consulta não encontrada.');
    if(operation==='search'){
     if(typeof d.query!=='string'||d.query.trim().length<2||d.query.trim().length>60||/[\x00-\x1f\x7f]/.test(d.query))fail(400,'Informe de 2 a 60 caracteres do nome do time.');
     const q=d.query.trim();await externalLimit(db);return reply(await externalCache(db,'search',q,()=>source.search(q)));
    }
-   if(operation==='market'){await externalLimit(db);return reply(await externalCache(db,'market','current',()=>source.market()));}
    if(!validToken(d.id)||!Number.isInteger(d.round)||d.round<1||d.round>38)fail(400,'Selecione um time e uma rodada válidos.');
    const m=await db.prepare("SELECT external_id FROM beta_members WHERE id=? AND status='approved'").bind(d.id).first();if(!m||!/^[1-9]\d{0,15}$/.test(m.external_id))fail(404,'Time aprovado com ID externo válido não encontrado.');
    await externalLimit(db);const input={externalId:m.external_id,round:d.round},key=m.external_id+':'+d.round;
