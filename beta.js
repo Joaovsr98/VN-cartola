@@ -1,6 +1,7 @@
 import {authorizeAdmin} from './d1.js';
 import {validScore} from './core.js';
-import {cartolaEnabled,readCartolaTeam,readCartolaSearch,readCartolaMarket,readCartolaLineup,readCartolaAthletes,estimatePartial} from './cartola-provider.js';
+import {cartolaEnabled,estimatePartial} from './cartola-provider.js';
+import {createCartolaSource} from './cartola-source.js';
 import {scoreBatchInput,scoreBatchStatements} from './pilot-scores.js';
 import {shareReports,readTurn,saveTurn} from './share-reports.js';
 import {syncStatus,syncRound,liveRanking} from './cartola-sync.js';
@@ -74,20 +75,20 @@ export async function betaRoute(req,env,path,readInput,json){
   if(path==='/api/beta/admin/cartola/status'&&method==='GET')return reply({enabled:cartolaEnabled(env),mode:'read-only-preview'});
   if(path.startsWith('/api/beta/admin/cartola/')&&method==='POST'){
    if(!cartolaEnabled(env))fail(403,'Integração externa desativada. É necessária autorização da fonte.');
-   const operation=path.split('/').at(-1),d=await readInput(req);
+   const operation=path.split('/').at(-1),d=await readInput(req),source=createCartolaSource(env);
    if(!['search','market','preview','partial'].includes(operation))fail(404,'Consulta não encontrada.');
    if(operation==='search'){
     if(typeof d.query!=='string'||d.query.trim().length<2||d.query.trim().length>60||/[\x00-\x1f\x7f]/.test(d.query))fail(400,'Informe de 2 a 60 caracteres do nome do time.');
-    const q=d.query.trim();await externalLimit(db);return reply(await externalCache(db,'search',q,()=>readCartolaSearch(q)));
+    const q=d.query.trim();await externalLimit(db);return reply(await externalCache(db,'search',q,()=>source.search(q)));
    }
-   if(operation==='market'){await externalLimit(db);return reply(await externalCache(db,'market','current',()=>readCartolaMarket()));}
+   if(operation==='market'){await externalLimit(db);return reply(await externalCache(db,'market','current',()=>source.market()));}
    if(!validToken(d.id)||!Number.isInteger(d.round)||d.round<1||d.round>38)fail(400,'Selecione um time e uma rodada válidos.');
    const m=await db.prepare("SELECT external_id FROM beta_members WHERE id=? AND status='approved'").bind(d.id).first();if(!m||!/^[1-9]\d{0,15}$/.test(m.external_id))fail(404,'Time aprovado com ID externo válido não encontrado.');
    await externalLimit(db);const input={externalId:m.external_id,round:d.round},key=m.external_id+':'+d.round;
-   if(operation==='preview')return reply(await externalCache(db,'team',key,()=>readCartolaTeam(input)));
-   const market=await externalCache(db,'market','current',()=>readCartolaMarket());
+   if(operation==='preview')return reply(await externalCache(db,'team',key,()=>source.team(input)));
+   const market=await externalCache(db,'market','current',()=>source.market());
    if(market.round!==d.round||market.status!==2)fail(409,'As parciais exigem mercado fechado e a rodada atual confirmada.');
-   const [lineup,athletes]=await Promise.all([externalCache(db,'lineup',key,()=>readCartolaLineup(input)),externalCache(db,'athletes',String(d.round),()=>readCartolaAthletes(d.round))]);
+   const [lineup,athletes]=await Promise.all([externalCache(db,'lineup',key,()=>source.lineup(input)),externalCache(db,'athletes',String(d.round),()=>source.athletes(d.round))]);
    return reply(estimatePartial(lineup,athletes));
   }
   if(path==='/api/beta/admin/scores/batch'&&method==='POST'){

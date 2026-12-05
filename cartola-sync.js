@@ -1,11 +1,12 @@
-import {cartolaEnabled,readCartolaMarket,readCartolaTeam} from './cartola-provider.js';
+import {cartolaEnabled} from './cartola-provider.js';
+import {createCartolaSource,gatewayCodes} from './cartola-source.js';
 const clock=()=>Math.floor(Date.now()/1000),season=2026,limit=8;
 const stateKey='beta-sync-state',manualKey='beta-sync-manual-state',leaseKey='beta-sync-lease';
 const meta=async(db,key)=>(await db.prepare('SELECT value FROM arena_meta WHERE key=?').bind(key).first())?.value;
 const put=(db,key,value)=>db.prepare('INSERT INTO arena_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,String(value));
 function decode(value){try{return JSON.parse(value);}catch{return null;}}
 export const syncEnabled=env=>cartolaEnabled(env)&&env.CARTOLA_AUTOSYNC_ENABLED==='true';
-const knownCodes=new Set(['timeout','network-or-redirect','redirect-refused','http','access-limited','content-type','empty-body','body-limit','body-read','invalid-json','invalid-market']);
+const knownCodes=gatewayCodes;
 function recordFailure(state,e,stage,time){state.issue={stage,code:knownCodes.has(e?.code)?e.code:'unconfirmed-response',httpStatus:Number.isInteger(e?.upstreamStatus)?e.upstreamStatus:null};if(e?.status===503||stage==='market')state.retryAfter=time+900;}
 // HTTP 520 is an unexpected origin response, not an explicit rate-limit signal.
 // Only shorten the operator's market retry; all explicit denials and other errors keep their backoff.
@@ -13,13 +14,12 @@ function effectiveRetry(saved,manual){
  if(saved?.issue?.stage==='market'&&saved.issue.code==='http'&&saved.issue.httpStatus===520&&Number.isSafeInteger(saved.at)&&saved.retryAfter)return saved.at+(manual?60:900);
  return saved?.retryAfter??0;
 }
-const defaultSource={market:readCartolaMarket,team:readCartolaTeam};
 export async function syncStatus(env){
  const saved=env.DB?decode(await meta(env.DB,stateKey)):null;
  return {enabled:syncEnabled(env),season,policy:'final-only',intervalMinutes:15,last:saved?.mode==='partial'?null:saved??null,manual:env.DB?decode(await meta(env.DB,manualKey)):null};
 }
 // Only a confirmed reopened market or end of season permits automatic final results.
-export async function syncRound(env,source=defaultSource,time=clock(),{manual=false}={}){
+export async function syncRound(env,source,time=clock(),{manual=false}={}){
  if(!(manual?cartolaEnabled(env):syncEnabled(env))||!env.DB||env.BETA_ENABLED!=='true')return {state:'disabled'};
  const db=env.DB;
  if(await meta(db,'beta')!=='1')return {state:'disabled'};
@@ -28,6 +28,7 @@ export async function syncRound(env,source=defaultSource,time=clock(),{manual=fa
  if(lock.meta.changes!==1)return {state:'busy'};
  let state={state:'waiting',at:time,season,round:null,mode:null,updated:0,renamed:0,failed:0,remaining:null},stage='market';
  try{
+  source??=createCartolaSource(env);
   const market=await source.market();state.round=market.round;
   const verified=market.season===season;
   // A manual identity-only lookup is safe without season evidence; never write scores then.
