@@ -1,7 +1,7 @@
 import {authorizeAdmin} from './d1.js';
 import {validScore} from './core.js';
 import {cartolaEnabled,estimatePartial} from './cartola-provider.js';
-import {createCartolaSource} from './cartola-source.js';
+import {createCartolaSource,checkCartolaGateway,gatewayCodes} from './cartola-source.js';
 import {scoreBatchInput,scoreBatchStatements} from './pilot-scores.js';
 import {shareReports,readTurn,saveTurn} from './share-reports.js';
 import {syncStatus,syncRound,liveRanking} from './cartola-sync.js';
@@ -72,6 +72,11 @@ export async function betaRoute(req,env,path,readInput,json){
   if(path==='/api/beta/admin/turn'&&method==='GET')return reply(await readTurn(db));
   if(path==='/api/beta/admin/turn'&&method==='POST'){const d=await readInput(req);return reply(await saveTurn(db,d.start));}
   if(path==='/api/beta/admin/share'&&method==='GET')return reply(await shareReports(db,new URL(req.url).searchParams));
+  if(path==='/api/beta/admin/cartola/gateway-check'&&method==='POST'){
+   await externalLimit(db);
+   try{return reply(await checkCartolaGateway(env));}
+   catch(e){return reply({ok:false,code:gatewayCodes.has(e?.code)?e.code:'gateway-invalid',upstreamQueried:false});}
+  }
   if(path==='/api/beta/admin/cartola/status'&&method==='GET')return reply({enabled:cartolaEnabled(env),mode:'read-only-preview'});
   if(path.startsWith('/api/beta/admin/cartola/')&&method==='POST'){
    if(!cartolaEnabled(env))fail(403,'Integração externa desativada. É necessária autorização da fonte.');
