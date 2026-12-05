@@ -14,10 +14,13 @@ export function createGateway({env=process.env,source=directCartolaSource,clock=
   // Public liveness only: browser entry point and health aliases; never read the provider.
   const healthPath=(req.url??'').split('?')[0];
   if((req.method==='GET'||req.method==='HEAD')&&['/','/health','/health/'].includes(healthPath))return send(res,200,{ok:true,mode:'read-only'});
-  if(req.method!=='POST'||req.url!=='/v1/read')return error(404,'gateway-invalid');
-  if(!enabled())return error(503,'gateway-config');
+  const diagnostic=req.method==='GET'&&req.url==='/v1/check';
+  if(!diagnostic&&(req.method!=='POST'||req.url!=='/v1/read'))return error(404,'gateway-invalid');
+  if(diagnostic?!gatewayTokenValid(env.CARTOLA_GATEWAY_TOKEN):!enabled())return error(503,'gateway-config');
   const token=req.headers.authorization?.slice(7);
   if(!req.headers.authorization?.startsWith('Bearer ')||!gatewayTokenValid(token)||!timingSafeEqual(Buffer.from(token),Buffer.from(env.CARTOLA_GATEWAY_TOKEN)))return error(401,'access-limited');
+  // Authenticated liveness only, independent of provider permission and backoff.
+  if(diagnostic)return send(res,200,{ok:true,authenticated:true,upstreamQueried:false});
   if(req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')return error(415,'content-type');
   if(Number(req.headers['content-length'])>1024)return error(413,'body-limit');
   const now=clock();
