@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createGateway} from '../scripts/cartola-gateway.js';
-import {createCartolaSource,directCartolaSource,checkCartolaGateway} from '../cartola-source.js';
+import {createCartolaSource,directCartolaSource,checkCartolaGateway,cartolaErrorDetails} from '../cartola-source.js';
 
 const env={CARTOLA_READ_AUTHORIZED:'true',CARTOLA_TRANSPORT:'gateway',CARTOLA_GATEWAY_TOKEN:'a'.repeat(64),CARTOLA_GATEWAY_ORIGIN:'https://gateway.example'};
 const market={round:38,status:1,season:2026,gameOver:true,source:'external-preview',verifiedSeason:true};
@@ -90,4 +90,18 @@ test('transport diagnostic rejects unsafe config, redirects and false confirmati
  assert.equal(calls,0);
  await assert.rejects(checkCartolaGateway(env,async()=>new Response(null,{status:302,headers:{Location:'https://example.com'}})),e=>e.code==='redirect-refused');
  await assert.rejects(checkCartolaGateway(env,async()=>new Response(JSON.stringify({ok:true,authenticated:true,upstreamQueried:true}),{headers:{'Content-Type':'application/json'}})),e=>e.code==='gateway-invalid');
+});
+
+test('market diagnostics distinguish upstream HTTP and gateway status, without leaking errors',async()=>{
+ const client=createCartolaSource(env,async()=>new Response(JSON.stringify({ok:false,code:'http',upstreamStatus:520,secret:'private'}),{status:502,headers:{'Content-Type':'application/json'}}));
+ await assert.rejects(client.market(),e=>{
+  const d=cartolaErrorDetails(e);
+  assert.equal(d.code,'http');assert.equal(d.gatewayStatus,502);assert.equal(d.upstreamStatus,520);
+  assert.ok(!JSON.stringify(d).includes('private'));return true;
+ });
+ const unknown=cartolaErrorDetails({message:'SECRET',code:'SECRET',gatewayStatus:'SECRET',upstreamStatus:900});
+ assert.equal(unknown.code,'unconfirmed-response');assert.equal(unknown.gatewayStatus,null);assert.equal(unknown.upstreamStatus,null);
+ assert.ok(!JSON.stringify(unknown).includes('SECRET'));
+ const denied=cartolaErrorDetails({code:'access-limited',gatewayStatus:503,upstreamStatus:403});
+ assert.ok(denied.error.includes('Interrompa'));assert.equal(denied.upstreamStatus,403);
 });
