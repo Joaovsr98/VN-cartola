@@ -11,7 +11,9 @@ export function createGateway({env=process.env,source=directCartolaSource,clock=
  function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));}
  const server=createServer({requestTimeout:10000,headersTimeout:5000,keepAliveTimeout:3000,maxHeaderSize:8192},async(req,res)=>{
   const error=(status,code,upstreamStatus)=>send(res,status,{ok:false,code,upstreamStatus:upstreamStatus??null});
-  if(req.method==='GET'&&req.url==='/health')return send(res,200,{ok:true,mode:'read-only'});
+  // Public liveness only: browser entry point and health aliases; never read the provider.
+  const healthPath=(req.url??'').split('?')[0];
+  if((req.method==='GET'||req.method==='HEAD')&&['/','/health','/health/'].includes(healthPath))return send(res,200,{ok:true,mode:'read-only'});
   if(req.method!=='POST'||req.url!=='/v1/read')return error(404,'gateway-invalid');
   if(!enabled())return error(503,'gateway-config');
   const token=req.headers.authorization?.slice(7);
